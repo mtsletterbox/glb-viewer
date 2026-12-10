@@ -1,0 +1,717 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<meta name="theme-color" content="#15171c" />
+<meta name="mobile-web-app-capable" content="yes" />
+<title>GLB Viewer</title>
+<style>
+  :root { color-scheme: dark; --safe-t: env(safe-area-inset-top, 0px); --safe-b: env(safe-area-inset-bottom, 0px); }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; margin: 0; overflow: hidden; background: #15171c; overscroll-behavior: none; }
+  body {
+    font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #e7ecf3; -webkit-font-smoothing: antialiased;
+    user-select: none; -webkit-user-select: none;
+  }
+  canvas { display: block; position: fixed; inset: 0; touch-action: none; }
+
+  #overlay {
+    position: fixed; inset: 0; z-index: 20; display: grid; place-items: center;
+    background: rgba(12,14,18,.88); backdrop-filter: blur(8px);
+    transition: opacity .18s ease, visibility .18s; cursor: pointer;
+  }
+  #overlay.hidden { opacity: 0; visibility: hidden; }
+  #overlay:focus-visible { outline: 2px solid #5b9dff; outline-offset: -6px; }
+  .drop { border: 2px dashed #39414f; border-radius: 16px; padding: 44px 60px; text-align: center;
+          transition: border-color .15s, background .15s; }
+  #overlay.dragover .drop { border-color: #5b9dff; background: rgba(91,157,255,.08); }
+  .drop h1 { margin: 0 0 8px; font-size: 18px; font-weight: 600; letter-spacing: .2px; }
+  .drop p { margin: 0; color: #8b96a8; }
+  .drop kbd { background: #232a35; border: 1px solid #333c4c; border-bottom-width: 2px;
+              border-radius: 5px; padding: 1px 5px; font: inherit; font-size: 11px; color: #cfd8e5; }
+
+  #hud { position: fixed; z-index: 15; pointer-events: none; max-width: 46vw;
+         top: max(14px, var(--safe-t)); left: max(14px, env(safe-area-inset-left, 0px)); }
+  #hud h2 { margin: 0 0 3px; font-size: 14px; font-weight: 600; }
+  #meta { color: #8b96a8; font-size: 12px; white-space: pre-line; overflow-wrap: anywhere; }
+
+  .toolbar { position: fixed; z-index: 15; display: flex; gap: 8px;
+             top: max(14px, var(--safe-t)); right: max(14px, env(safe-area-inset-right, 0px)); }
+  button {
+    font: inherit; color: #dfe6f0; background: rgba(38,44,56,.85); border: 1px solid #333c4c;
+    padding: 7px 12px; min-height: 40px; min-width: 44px; border-radius: 8px;
+    cursor: pointer; backdrop-filter: blur(6px);
+    transition: background .12s, border-color .12s; touch-action: manipulation;
+  }
+  button:hover { background: rgba(52,60,76,.95); border-color: #465268; }
+  button:active { transform: translateY(1px); }
+
+  #hint { position: fixed; z-index: 15; color: #6f7a8c; font-size: 11.5px; pointer-events: none;
+          bottom: max(12px, var(--safe-b)); left: max(14px, env(safe-area-inset-left, 0px)); }
+  #hint b { color: #9aa6b8; font-weight: 500; }
+
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; height: 3px; z-index: 30;
+         opacity: 0; transition: opacity .2s; }
+  #bar.show { opacity: 1; }
+  #bar-fill { height: 100%; width: 0; background: #5b9dff; transition: width .15s; }
+
+  #toast {
+    position: fixed; left: 50%; transform: translate(-50%, 12px);
+    bottom: max(28px, calc(var(--safe-b) + 16px));
+    background: #2a3140; border: 1px solid #3c465a; padding: 9px 16px; border-radius: 10px;
+    z-index: 40; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s;
+    max-width: 86vw; text-align: center;
+  }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  @media (hover: none) { #hint { display: none; } }
+  @media (max-width: 640px) {
+    #hud { top: calc(max(14px, var(--safe-t)) + 52px);
+           left: max(12px, env(safe-area-inset-left, 0px));
+           right: max(12px, env(safe-area-inset-right, 0px)); max-width: none; }
+    #hud h2 { font-size: 13px; }
+    #meta { font-size: 11px; }
+    .toolbar button { padding: 9px 10px; font-size: 12px; }
+    .drop { padding: 30px 22px; }
+    #overlay, button { backdrop-filter: none; }
+  }
+</style>
+</head>
+<body>
+
+<div id="overlay" role="button" tabindex="0" aria-label="Open a 3D model file">
+  <div class="drop">
+    <h1 id="drop-title">Drop a .glb file here</h1>
+    <p id="drop-sub">or click to browse &nbsp;·&nbsp; <kbd>.glb</kbd> <kbd>.gltf</kbd> (+ .bin / textures)</p>
+  </div>
+</div>
+
+<div id="hud">
+  <h2>GLB Viewer</h2>
+  <div id="meta">Drop a model to begin</div>
+</div>
+
+<div class="toolbar">
+  <button id="btn-open">Open…</button>
+  <button id="btn-fit">Fit</button>
+  <button id="btn-shot">Shot</button>
+</div>
+
+<div id="hint"><b>Drag</b> orbit · <b>Wheel</b> zoom · <b>Right-drag</b> pan · <b>F</b> fit · <b>G</b> grid</div>
+
+<div id="bar"><div id="bar-fill"></div></div>
+<div id="toast"></div>
+<input type="file" id="file" multiple hidden
+       accept=".glb,.gltf,.bin,image/*,model/gltf-binary,model/gltf+json,application/octet-stream" />
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const CDN = 'https://unpkg.com/three@0.160.0/examples/jsm/';
+
+/* ------------------------------------------------------------------ *
+ * Device tier
+ * ------------------------------------------------------------------ */
+const isTouch  = matchMedia('(pointer: coarse)').matches;
+const isMobile = isTouch || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+const MAX_DPR  = isMobile ? 1.75 : 2;
+
+/* ------------------------------------------------------------------ *
+ * Renderer
+ * ------------------------------------------------------------------ */
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_DPR));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = isMobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const SHADOW_SIZE = isMobile ? 1024 : 2048;
+const MAX_ANISO   = isMobile ? 4 : renderer.capabilities.getMaxAnisotropy();
+
+/* ------------------------------------------------------------------ *
+ * Scene / camera / controls
+ * ------------------------------------------------------------------ */
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x15171c);
+
+const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 1000);
+camera.position.set(2, 1.6, 3);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.screenSpacePanning = true;
+controls.addEventListener('change', () => ensureLoop());
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+pmrem.dispose();
+
+const keyLight = new THREE.DirectionalLight(0xffffff, 2.2);
+keyLight.castShadow = true;
+keyLight.shadow.mapSize.set(SHADOW_SIZE, SHADOW_SIZE);
+keyLight.shadow.bias = -0.0005;
+scene.add(keyLight, keyLight.target);
+scene.add(new THREE.HemisphereLight(0xbcd2ff, 0x1a1d24, 0.55));
+
+let grid = null;
+function buildGrid(size) {
+  if (grid) { scene.remove(grid); grid.geometry.dispose(); grid.material.dispose(); }
+  grid = new THREE.GridHelper(size, 20, 0x3d4757, 0x252b35);
+  grid.material.transparent = true;
+  grid.material.opacity = 0.85;
+  grid.position.y = 0.0005;
+  scene.add(grid);
+}
+buildGrid(10);
+
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.32 }));
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+/* ------------------------------------------------------------------ *
+ * Loader factory — new GLTFLoader per load, decoders shared
+ * ------------------------------------------------------------------ */
+const sharedDraco = new DRACOLoader().setDecoderPath(CDN + 'libs/draco/gltf/');
+const sharedKtx2  = new KTX2Loader().setTranscoderPath(CDN + 'libs/basis/').detectSupport(renderer);
+
+function createLoader(manager) {
+  const loader = new GLTFLoader(manager);
+  loader.setDRACOLoader(sharedDraco);
+  loader.setKTX2Loader(sharedKtx2);
+  loader.setMeshoptDecoder(MeshoptDecoder);
+  return loader;
+}
+
+/* ------------------------------------------------------------------ *
+ * Errors
+ * ------------------------------------------------------------------ */
+/**
+ * Thrown from LoadingManager.setURLModifier when a sidecar basename
+ * matches more than one dropped file. Throwing (vs. returning a URL)
+ * guarantees the request cannot be silently satisfied by a same-origin
+ * resource at that path — the loader surfaces it as an error and we
+ * present the actionable message.
+ */
+class AmbiguousSidecarError extends Error {
+  constructor(basename, paths) {
+    super(`Ambiguous sidecar "${basename}" (${paths.length} candidates: ${paths.join(', ')})`);
+    this.name = 'AmbiguousSidecarError';
+    this.basename = basename;
+    this.paths = paths.slice();
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * State
+ * ------------------------------------------------------------------ */
+const modelRoot = new THREE.Group();
+scene.add(modelRoot);
+
+let currentModel = null;
+let mixer = null;
+let loadGeneration = 0;
+const homePos = new THREE.Vector3(2, 1.6, 3);
+const homeTarget = new THREE.Vector3();
+const clock = new THREE.Clock();
+
+/* ------------------------------------------------------------------ *
+ * Adaptive resolution (mobile)
+ * ------------------------------------------------------------------ */
+const perf = { scale: 1, acc: 0, n: 0 };
+function applyQuality() {
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_DPR) * perf.scale);
+  renderer.setSize(innerWidth, innerHeight);
+  needsRender = true;
+}
+function adaptQuality(dt) {
+  if (!isMobile) return;
+  perf.acc += dt; perf.n++;
+  if (perf.n < 30) return;
+  const avg = perf.acc / perf.n; perf.acc = 0; perf.n = 0;
+  if (avg > 0.026 && perf.scale > 0.65)    { perf.scale = Math.max(0.65, perf.scale - 0.1);  applyQuality(); }
+  else if (avg < 0.0175 && perf.scale < 1) { perf.scale = Math.min(1, perf.scale + 0.05);    applyQuality(); }
+}
+
+/* ------------------------------------------------------------------ *
+ * Render loop — on demand
+ * ------------------------------------------------------------------ */
+let loopRunning = false;
+let needsRender = true;
+
+function ensureLoop() {
+  needsRender = true;
+  if (!loopRunning) {
+    loopRunning = true;
+    clock.getDelta();           // reset accumulated time
+    perf.acc = 0; perf.n = 0;   // reset perf sampling
+    renderer.setAnimationLoop(tick);
+  }
+}
+
+function tick() {
+  const dt = Math.min(clock.getDelta(), 0.1);
+  let active = false;
+
+  if (mixer) { mixer.update(dt); active = true; }
+  if (controls.update()) active = true;
+
+  if (needsRender || active) {
+    renderer.render(scene, camera);
+    needsRender = false;
+  }
+
+  adaptQuality(dt);
+
+  if (!mixer && !active && !needsRender) {
+    renderer.setAnimationLoop(null);
+    loopRunning = false;
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * UI helpers
+ * ------------------------------------------------------------------ */
+const overlay = document.getElementById('overlay');
+const metaEl  = document.getElementById('meta');
+const fileInput = document.getElementById('file');
+const barEl = document.getElementById('bar');
+const barFill = document.getElementById('bar-fill');
+const toastEl = document.getElementById('toast');
+
+let toastTimer;
+function toast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 3200);
+}
+function showProgress(v) { barEl.classList.add('show'); barFill.style.width = (Math.max(0, Math.min(1, v)) * 100) + '%'; }
+function hideProgress() { barFill.style.width = '100%'; setTimeout(() => { barEl.classList.remove('show'); barFill.style.width = '0%'; }, 250); }
+
+if (isTouch) {
+  document.getElementById('drop-title').textContent = 'Tap to open a model';
+
+  const sub = document.getElementById('drop-sub');
+  sub.textContent = '';
+  const k1 = document.createElement('kbd'); k1.textContent = '.glb';
+  const k2 = document.createElement('kbd'); k2.textContent = '.gltf';
+  sub.append(k1, ' ', k2, ' from your device');
+
+  const hint = document.getElementById('hint');
+  hint.textContent = '';
+  const b1 = document.createElement('b'); b1.textContent = 'One finger';
+  const b2 = document.createElement('b'); b2.textContent = 'Pinch';
+  const b3 = document.createElement('b'); b3.textContent = 'Two fingers';
+  hint.append(b1, ' orbit · ', b2, ' zoom · ', b3, ' pan');
+}
+
+/* ------------------------------------------------------------------ *
+ * Model lifecycle
+ * ------------------------------------------------------------------ */
+function disposeObject(root) {
+  if (!root) return;
+  root.traverse((o) => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.material) {
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) {
+        for (const k of Object.keys(m)) { const v = m[k]; if (v && v.isTexture) v.dispose(); }
+        m.dispose();
+      }
+    }
+  });
+}
+function clearModel() {
+  if (mixer) { mixer.stopAllAction(); mixer = null; }
+  if (currentModel) { modelRoot.remove(currentModel); disposeObject(currentModel); currentModel = null; }
+}
+
+function niceNumber(x) {
+  const p = Math.pow(10, Math.floor(Math.log10(x)));
+  const n = x / p;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p;
+}
+
+/**
+ * Frame the model. Returns false (without modifying the scene) if bounds
+ * are empty or non-finite.
+ */
+function fitModel(model, instant = true) {
+  model.updateMatrixWorld(true);
+
+  const preBox = new THREE.Box3().setFromObject(model);
+  if (preBox.isEmpty()) {
+    toast('Model has no renderable geometry');
+    return false;
+  }
+  if (!isFinite(preBox.min.x) || !isFinite(preBox.max.x) ||
+      !isFinite(preBox.min.y) || !isFinite(preBox.max.y) ||
+      !isFinite(preBox.min.z) || !isFinite(preBox.max.z)) {
+    toast('Model has invalid geometry bounds');
+    return false;
+  }
+
+  const c = preBox.getCenter(new THREE.Vector3());
+  model.position.sub(new THREE.Vector3(c.x, preBox.min.y, c.z));
+  model.updateMatrixWorld(true);
+
+  const sphere = new THREE.Box3().setFromObject(model).getBoundingSphere(new THREE.Sphere());
+  if (!isFinite(sphere.radius) || sphere.radius <= 0) {
+    toast('Model has invalid geometry bounds');
+    return false;
+  }
+  const R = sphere.radius;
+  const target = sphere.center.clone();
+
+  // Fit to the narrower FOV — critical in portrait
+  const vFov = THREE.MathUtils.degToRad(camera.fov);
+  const hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect);
+  const dist = (R / Math.sin(Math.min(vFov, hFov) / 2)) * 1.12;
+  const pos = target.clone().addScaledVector(new THREE.Vector3(1, 0.55, 1).normalize(), dist);
+
+  camera.near = R / 100;
+  camera.far  = R * 100;
+  camera.updateProjectionMatrix();
+
+  if (instant) { camera.position.copy(pos); controls.target.copy(target); }
+  homePos.copy(pos); homeTarget.copy(target);
+
+  controls.minDistance = R * 0.05;
+  controls.maxDistance = R * 40;
+  controls.update();
+
+  const gridSize = niceNumber(R * 6);
+  buildGrid(gridSize);
+  ground.scale.setScalar(gridSize * 2);
+
+  const d = R * 1.15;
+  keyLight.position.copy(target).addScaledVector(new THREE.Vector3(1, 2.2, 1.4).normalize(), R * 3);
+  keyLight.target.position.copy(target);
+  keyLight.target.updateMatrixWorld();
+  const sc = keyLight.shadow.camera;
+  sc.left = -d; sc.right = d; sc.top = d; sc.bottom = -d;
+  sc.near = R * 0.1; sc.far = R * 8;
+  sc.updateProjectionMatrix();
+  keyLight.shadow.normalBias = R * 0.004;
+
+  return true;
+}
+
+function onModelLoaded(gltf, label) {
+  clearModel();
+
+  const model = gltf.scene || (gltf.scenes && gltf.scenes[0]);
+  if (!model) { toast('No scene in that file'); hideProgress(); return; }
+
+  modelRoot.add(model);
+  currentModel = model;
+
+  if (!fitModel(model)) {
+    clearModel();
+    hideProgress();
+    return;
+  }
+
+  let meshes = 0, tris = 0;
+  model.traverse((o) => {
+    if (!o.isMesh) return;
+    meshes++;
+    o.castShadow = true;
+    o.receiveShadow = true;
+    const g = o.geometry;
+    if (g) {
+      const idx = g.getIndex();
+      tris += idx ? idx.count / 3 : (g.attributes.position ? g.attributes.position.count / 3 : 0);
+    }
+    if (o.material && o.material.map) o.material.map.anisotropy = MAX_ANISO;
+  });
+
+  if (gltf.animations && gltf.animations.length) {
+    mixer = new THREE.AnimationMixer(model);
+    for (const clip of gltf.animations) mixer.clipAction(clip).play();
+  }
+
+  const s = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3());
+  const fmt = (n) => n >= 1000 ? n.toLocaleString() : n.toFixed(n < 10 ? 2 : 1);
+  metaEl.textContent =
+    `${label}\n` +
+    `${meshes} mesh${meshes === 1 ? '' : 'es'} · ${Math.round(tris).toLocaleString()} tris\n` +
+    `${fmt(s.x)} × ${fmt(s.y)} × ${fmt(s.z)}` +
+    (gltf.animations && gltf.animations.length ? `\n${gltf.animations.length} animation(s)` : '');
+
+  overlay.classList.add('hidden');
+  hideProgress();
+  ensureLoop();
+}
+
+/* ------------------------------------------------------------------ *
+ * Local file loading
+ *   - .glb : ArrayBuffer → loader.parse(buffer)
+ *   - .gltf: string      → loader.parse(text)
+ *   - Sidecars resolved via per-load LoadingManager + blob URLs
+ *   - Ambiguity: THROW (fails lookup, cannot resolve to a same-origin
+ *     resource) + actionable toast
+ *   - Per-load generation counter; stale callbacks ignored & disposed
+ * ------------------------------------------------------------------ */
+function readFileWithProgress(file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error || new Error('Read failed'));
+    if (/\.gltf$/i.test(file.name)) reader.readAsText(file);
+    else reader.readAsArrayBuffer(file);
+  });
+}
+
+async function handleFiles(fileList) {
+  const files = Array.from(fileList || []);
+  const main = files.find((f) => /\.(glb|gltf)$/i.test(f.name));
+  if (!main) { toast('Pick a .glb or .gltf file'); return; }
+
+  const gen = ++loadGeneration;
+  const isCurrent = () => gen === loadGeneration;
+
+  // Base directory derived from the .gltf location (for webkitdirectory picks)
+  const mainFull = main.webkitRelativePath || main.name;
+  const baseDir = mainFull.includes('/')
+    ? mainFull.slice(0, mainFull.lastIndexOf('/') + 1)
+    : '';
+
+  const byExact = new Map();   // relative-to-base or full rel path → blob URL
+  const byName  = new Map();   // basename → [{ path, url }, …]
+  const created = [];
+
+  for (const f of files) {
+    if (f === main) continue;
+    const full = f.webkitRelativePath || f.name;
+    const rel  = baseDir && full.startsWith(baseDir) ? full.slice(baseDir.length) : full;
+
+    const url = URL.createObjectURL(f);
+    created.push(url);
+
+    byExact.set(rel, url);
+    if (full !== rel) byExact.set(full, url);
+
+    const arr = byName.get(f.name) || [];
+    arr.push({ path: rel, url });
+    byName.set(f.name, arr);
+  }
+
+  // Tracks the first ambiguity encountered during this load. Set before
+  // throwing so onError can suppress its generic toast in favor of the
+  // actionable one already shown.
+  let ambiguity = null;
+
+  function reportAmbiguity(basename, paths) {
+    if (ambiguity) return;
+    ambiguity = { basename, paths };
+    const shown = paths.slice(0, 3).map((p) => `"${p}"`).join(', ');
+    const more  = paths.length > 3 ? ` (+${paths.length - 3} more)` : '';
+    toast(`Ambiguous "${basename}" — ${paths.length} matches: ${shown}${more}. Drop the whole folder so relative paths resolve.`);
+  }
+
+  const manager = new THREE.LoadingManager();
+  manager.setURLModifier((url) => {
+    if (/^(data:|blob:)/i.test(url)) return url;
+
+    const clean = decodeURIComponent(url).split(/[?#]/)[0];
+
+    if (byExact.has(clean)) return byExact.get(clean);
+
+    const basename = clean.split(/[\\/]/).pop();
+    const candidates = byName.get(basename);
+    if (candidates && candidates.length) {
+      if (candidates.length === 1) return candidates[0].url;
+
+      // Ambiguous. Do NOT pick a candidate and do NOT return the original
+      // URL — the original could coincidentally resolve to a same-origin
+      // file at that path and silently load the wrong asset. Throwing
+      // guarantees failure: GLTFLoader wraps loader.load() in a Promise
+      // executor, so this synchronous throw becomes a rejection routed
+      // through our onError.
+      const paths = candidates.map((c) => c.path);
+      reportAmbiguity(basename, paths);
+      throw new AmbiguousSidecarError(basename, paths);
+    }
+    return url;
+  });
+
+  const cleanup = () => setTimeout(() => created.forEach((u) => URL.revokeObjectURL(u)), 2000);
+
+  const onError = (err) => {
+    cleanup();
+    if (!isCurrent()) return;
+    hideProgress();
+    console.error(err);
+    // Ambiguity already surfaced a specific message; don't stomp it.
+    if (!ambiguity) toast('Could not load model');
+  };
+
+  const onSuccess = (gltf) => {
+    cleanup();
+    if (!isCurrent()) {
+      const stale = gltf.scene || (gltf.scenes && gltf.scenes[0]);
+      if (stale) disposeObject(stale);
+      return;
+    }
+    onModelLoaded(gltf, main.name);
+  };
+
+  try {
+    showProgress(0.05);
+    const content = await readFileWithProgress(main, (p) => {
+      if (!isCurrent()) return;
+      showProgress(0.05 + 0.85 * p);
+    });
+    if (!isCurrent()) { cleanup(); return; }
+    showProgress(0.92);
+
+    const loader = createLoader(manager);
+    loader.parse(content, '', onSuccess, onError);
+  } catch (err) {
+    onError(err);
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * URL loading — generation-guarded
+ * ------------------------------------------------------------------ */
+function loadFromUrl(url) {
+  const gen = ++loadGeneration;
+  const loader = createLoader(THREE.DefaultLoadingManager);
+
+  showProgress(0.1);
+  loader.load(
+    url,
+    (gltf) => {
+      if (gen !== loadGeneration) {
+        const stale = gltf.scene || (gltf.scenes && gltf.scenes[0]);
+        if (stale) disposeObject(stale);
+        return;
+      }
+      onModelLoaded(gltf, url.split('/').pop().split('?')[0]);
+    },
+    (e) => {
+      if (gen !== loadGeneration) return;
+      if (e.total) showProgress(0.1 + 0.85 * (e.loaded / e.total));
+    },
+    (err) => {
+      if (gen !== loadGeneration) return;
+      hideProgress();
+      console.error(err);
+      toast('Failed to load model');
+    }
+  );
+}
+
+/* ------------------------------------------------------------------ *
+ * Events
+ * ------------------------------------------------------------------ */
+document.getElementById('btn-open').addEventListener('click', (e) => { e.stopPropagation(); fileInput.click(); });
+fileInput.addEventListener('change', () => { handleFiles(fileInput.files); fileInput.value = ''; });
+
+overlay.addEventListener('click', () => fileInput.click());
+overlay.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    fileInput.click();
+  }
+});
+overlay.addEventListener('dragover', (e) => { e.preventDefault(); overlay.classList.add('dragover'); });
+overlay.addEventListener('dragleave', () => overlay.classList.remove('dragover'));
+
+window.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  if (!currentModel) overlay.classList.remove('hidden');
+  overlay.classList.add('dragover');
+});
+window.addEventListener('dragleave', (e) => { if (e.relatedTarget === null) overlay.classList.remove('dragover'); });
+window.addEventListener('drop', (e) => {
+  e.preventDefault();
+  overlay.classList.remove('dragover');
+  handleFiles(e.dataTransfer.files);
+});
+
+document.getElementById('btn-fit').addEventListener('click', () => {
+  if (!currentModel) return;
+  camera.position.copy(homePos);
+  controls.target.copy(homeTarget);
+  controls.update();
+  ensureLoop();
+});
+
+document.getElementById('btn-shot').addEventListener('click', () => {
+  renderer.render(scene, camera);
+  const a = document.createElement('a');
+  a.download = 'viewer-' + Date.now() + '.png';
+  a.href = renderer.domElement.toDataURL('image/png');
+  a.click();
+});
+
+window.addEventListener('keydown', (e) => {
+  if (e.target.matches('input, textarea, [contenteditable]')) return;
+  const k = e.key.toLowerCase();
+  if (k === 'f' && currentModel) {
+    camera.position.copy(homePos);
+    controls.target.copy(homeTarget);
+    controls.update();
+    ensureLoop();
+  }
+  if (k === 'g' && grid) { grid.visible = !grid.visible; ensureLoop(); }
+});
+
+function resize() {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  ensureLoop();
+}
+window.addEventListener('resize', resize);
+window.visualViewport?.addEventListener('resize', resize);
+
+/* WebGL context loss (iOS / Android background tabs) */
+const canvas = renderer.domElement;
+canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); toast('Graphics context lost — reopen the model'); });
+canvas.addEventListener('webglcontextrestored', () => { ensureLoop(); });
+
+/* Reset clock after hidden tab so animations don't jump on resume */
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  clock.getDelta();
+  ensureLoop();
+});
+
+/* ------------------------------------------------------------------ *
+ * ?model=https://example.com/model.glb
+ * ------------------------------------------------------------------ */
+// Draw the empty scene (grid + shadow plane) immediately.
+// All top-level init (scene, camera, perf) is now complete.
+ensureLoop();
+
+const initial = new URLSearchParams(location.search).get('model');
+if (initial) loadFromUrl(initial);
+</script>
+</body>
+</html>
